@@ -1,0 +1,33 @@
+EM2COOP DIAGNOSTIC BUILD - temporary update for an existing V1.0 install
+
+1. Close the game and stop ProcDump or any other attached debugger.
+2. Back up the MOD's current binkw32.dll somewhere outside the game folder.
+3. Copy BOTH binkw32.dll and em2coop-dump.exe from this ZIP beside DEM2.exe.
+   Keep binkw32_real.dll, your existing em2coop.ini, and the patched data files.
+4. Keep Steam Input enabled and launch through Steam as usual.
+5. Use auto_join=0, join_button=16, split_screen=1, follow_script_split=1.
+   Once both characters are present, press Start on controller 2 to reproduce.
+6. The game may pause for up to 15 seconds while recording an exception.
+   Let it finish and close. No ProcDump command is needed for this build.
+
+Please ZIP and send:
+  - The entire em2coop-debug folder created beside DEM2.exe (.txt and .dmp).
+  - em2coop.log, em2coop.ini, and this ZIP's BUILD-ID.txt.
+  - Your GPU model and any graphics wrappers/overlays in use.
+
+If no em2coop-debug folder appears, send em2coop.log anyway. It reports whether
+the helper started, and why it failed if it could not start.
+
+If you can reproduce the separate shared-screen input problem, first save the
+split-screen results above. Then use split_screen=0, launch again, join player 2,
+and hold player 2's left stick and a jump button for about five seconds each.
+Save that run's em2coop.log separately and label it shared-screen.
+
+To revert: close the game, restore your backed-up MOD binkw32.dll, remove
+em2coop-dump.exe, and restore your previous em2coop.ini settings.
+
+This is a diagnostic build, not a confirmed fix. It records up to four relevant
+exceptions per launch. Thread-name notifications (406D1388) are ignored.
+Reports observe first-chance exceptions; a report alone does not mean that
+exception was fatal. A separate helper process writes dumps and exits when
+the game exits. Crash files stay on your computer until you choose to send them.

@@ -1,0 +1,83 @@
+Default build: bash build-debug.sh --logging-only
+Output: build/debug-log; em2coop-log-*.zip
+
+Current candidate preserves the full native D3D device vtable. Only two public
+slots are changed in place. The captured Windows D3D9 SetRenderTarget wrapper
+calls private slot 136, which was zero in the old 134-entry clone.
+Run build/debug-log/vtable-slot-smoke.exe on Windows to verify installation,
+private-slot preservation, protection restoration, foreign-hook ownership,
+table replacement and teardown. This executable is developer-only.
+
+Input diagnostic additions: startup hashes the on-disk InputMappings.xml against
+the original and supported-patch digests from playforward-mod.json. The hash is
+an installation check, not proof that the engine loaded it. On the game thread,
+join and settle report each entity's PlayerController attribute through the
+already verified probe getter at vtable+0xcc. No attribute is forced or rewritten.
+The existing InputManager pointer at VA01424360 is inspected on the game thread;
+no lazy initializer or context mutator is called. MainGame/action arrays follow
+FindContext00a19060 and HasAction00a19f20. Mapping count+198, records+58/stride20,
+and current floats+1a0/1a4/1a8 follow getters00aed9a0/b0 and debug formatter00a19ad0.
+The periodic values are observations; they do not establish actor event delivery.
+Periodic samples may miss edge-triggered Jump2 events. Movement2 is polled and
+should be assessed while the stick is held, alongside raw input snapshots.
+
+The default package contains only a logging DLL and instructions for Microsoft's
+ProcDump. No custom dump helper, exception observer, IPC or process launcher is
+compiled into that DLL. The prior helper package was reported as detected by
+Defender; the exact detection and affected file are not yet known. No Defender
+scan is available here. The logging package is not claimed to pass Defender.
+
+Optional original helper build: bash build-debug.sh --with-dump-helper
+Output: build/debug-diag; em2coop-diag-*.zip
+The helper capture implementation and its smoke test are described below.
+
+The user ZIP is a temporary DLL update for an already patched V1.0 install.
+It deliberately omits game data patches and em2coop.ini. The normal build.sh
+still builds the release DLL without diagnostics or the helper dependency.
+
+Retain the matching *-symbols.zip for every distributed user ZIP. It contains
+the exact sources, build ID, unstripped DLL/EXE, DWARF files and linker map.
+The DLL stays optimized (-O2), with frame pointers and source symbols retained
+in the developer archive; the user copy has those symbols stripped.
+
+Crash capture:
+  A prestarted x86 helper opens the parent process and waits on named IPC.
+  The DLL observes selected first-chance exceptions through a vectored handler.
+  It copies the original EXCEPTION_RECORD and CONTEXT, signals the helper,
+  waits up to 15 seconds, and returns EXCEPTION_CONTINUE_SEARCH.
+  It does not suppress exceptions or replace the game's unhandled filter.
+  The helper writes text first, then an x86 minidump with exception context,
+  thread information and indirectly referenced memory. No symbols are loaded
+  and no mod logging/stdio lock is acquired by the exception handler.
+  On timeout, further requests are disabled so a live helper's slot is not reused.
+  At most four relevant exceptions are captured per launch; handled exceptions
+  may consume that limit. Always correlate reports with the actual crash time.
+
+The observer ignores 406D1388 thread names, C++ exceptions and breakpoints.
+The helper's startup status file records dump success/failure separately.
+
+Windows smoke test, from build\debug-diag (helper EXE must be in the same folder):
+  diagnostics-smoke.exe name-only
+    Expected: exit 0; smoke.log says the thread-name notification survived;
+    only helper status is produced, no exception .dmp or exception .txt report.
+  diagnostics-smoke.exe
+    Expected: exit 86; an access-violation report and dump are generated;
+    code=C0000005, EIP=00000000, stage=self-test.null-call. The .txt report
+    should show MiniDumpWriteDump success=1. Thread-name notification occurs
+    first but must not consume a capture.
+
+The Linux workspace sandbox prevents Wine's server socket from binding, so
+these runtime smoke tests have not been executed here. Compilation, PE imports,
+forwarder compatibility, source symbol resolution and archive hashes were checked.
+Neither this smoke harness nor a successful smoke test validates gameplay.
+
+To resolve a binkw32.dll+OFFSET in a returned report, add OFFSET to the preferred
+ImageBase of the matching unstripped DLL, then use:
+  i686-w64-mingw32-addr2line -f -C -e binkw32.unstripped.dll 0xADDRESS
+Read ImageBase with i686-w64-mingw32-objdump -p. Runtime ASLR module bases
+must not be substituted for the preferred link address.
+
+Thread/window selection, native D3D vtables, TLS state and input polling are
+observed without changing the existing selection, rendering or pad assignment.
+The engine profiler TLS index address comes from the supported game build.
+The supported-DEM2.exe check remains active before the diagnostics start.

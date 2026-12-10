@@ -1,0 +1,64 @@
+EM2COOP LOGGING-ONLY DIAGNOSTIC BUILD
+
+INPUT DIAGNOSTIC UPDATE
+This version logs the hash of InputMappings.xml beside the game and each
+character's PlayerController attribute after joining and settling. Every two
+seconds while joined it also reads the existing MainGame action table, reports
+which actions are actually loaded and their current values, and logs the active
+input context. It observes these settings; it does not force an attribute or
+change action definitions, contexts or input values.
+The native Windows split-screen vtable fix remains included.
+
+For the controls problem, no crash dump or ProcDump run is necessary unless
+the game actually crashes. Join player 2, hold the left stick fully for five seconds,
+then press the jump button repeatedly for five seconds. Close the game and send the NEW
+em2coop.log, BUILD-ID.txt and the installed InputMappings.xml beside DEM2.exe.
+The log distinguishes the supported patch, the unpatched file, and custom files.
+
+This candidate includes a targeted fix for the reported native Windows D3D9
+null-call crash: it retains the full native device vtable and patches only
+SetViewport and SetRenderTarget. It does not fix the separate animation-graph
+crash seen during the shared-screen test. Gameplay validation is still needed.
+
+This is an update for an already patched V1.0 install. It adds bounded render
+logging, thread/TLS details and periodic controller input snapshots. It has no
+custom dump helper, no process launcher and no custom exception observer.
+It does not automatically produce a crash dump. Microsoft ProcDump captures it.
+
+If Defender detects any file in this package, leave it quarantined and send the
+exact threat name and affected filename from Protection history. This build has
+not been scanned with Defender here; it is not claimed to be detection-free.
+
+1. Close the game. Keep the earlier flagged diagnostic files quarantined.
+   This package contains only binkw32.dll; em2coop-dump.exe is not needed.
+2. Back up your current MOD binkw32.dll, then copy this package's binkw32.dll
+   beside DEM2.exe. Keep binkw32_real.dll and your patched game data files.
+3. Keep Steam Input enabled. Use these settings in em2coop.ini:
+   auto_join=0, join_button=16, split_screen=1, follow_script_split=1.
+4. Only if reproducing a crash, obtain ProcDump from Microsoft:
+   https://learn.microsoft.com/en-us/sysinternals/downloads/procdump
+5. With the game closed, run these commands in Command Prompt from the folder
+   containing Microsoft's procdump.exe:
+
+   if not exist C:\CrashDumps mkdir C:\CrashDumps
+   procdump.exe -ma -e -fx 406D1388 -w DEM2.exe C:\CrashDumps
+
+6. Launch through Steam. Once both characters are present, press Start on
+   controller 2. Wait for the actual crash and for ProcDump to finish writing.
+   The exclusion skips the thread-naming notification that spoiled the earlier
+   capture. The new dump must be from the actual crash, not from startup.
+
+ZIP and send:
+  - The NEW .dmp in C:\CrashDumps and the ProcDump console output.
+  - em2coop.log, em2coop.ini and this package's BUILD-ID.txt.
+  - Your GPU model and graphics wrappers/overlays in use.
+
+If you also test shared-screen input, save those first-run results first.
+Then set split_screen=0, launch again, join player 2, hold the left stick for
+five seconds, and press a jump button repeatedly for five seconds. Save em2coop.log as a
+separate shared-screen log. Return to split_screen=1 afterwards.
+
+To revert, close the game and restore your backed-up MOD binkw32.dll and
+previous em2coop.ini settings.
+
+This is a diagnostic build, not a confirmed crash fix or a Defender verdict.

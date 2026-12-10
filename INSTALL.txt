@@ -1,0 +1,43 @@
+em2coop - local two-player co-op for Disney Epic Mickey 2 (Steam PC version)
+
+With PlayForward you don't need this: switch the mod on in PlayForward.
+
+Manual install
+--------------
+Close the game, extract this whole ZIP to its own folder (not into the game
+folder: it would overwrite the game's binkw32.dll), then:
+
+  Windows:              double-click install.cmd
+  Linux / Steam Deck:   run ./install.sh in a terminal (Konsole on the Deck)
+
+The installer finds the game in your Steam libraries. If it doesn't, pass the
+folder yourself:
+
+  Windows:   .\install.ps1 -GameDir "C:\...\steamapps\common\Disney Epic Mickey 2"
+  Linux:     ./install.sh "/path/to/steamapps/common/Disney Epic Mickey 2"
+
+It checks that the game is the Steam release, keeps the game's binkw32.dll as
+binkw32_real.dll, copies in the mod's binkw32.dll and em2coop.ini, and patches
+InputMappings.xml and packfiles/UIhud.pak. Every file is checked before and
+after; if anything doesn't match, nothing is changed. Your stock copies are
+kept in em2coop_originals/ in the game folder. Running it again updates an
+existing install and keeps your em2coop.ini settings.
+
+Uninstall
+---------
+  Windows:              double-click uninstall.cmd
+  Linux / Steam Deck:   ./install.sh --uninstall
+
+Playing
+-------
+Player 2 presses Start on the second controller once Oswald is in the level,
+and again to leave. Options are in em2coop.ini in the game folder. The log is
+em2coop.log next to it.
+
+Patching by hand
+----------------
+tools/apply_vcdiff.ps1 (Windows) and tools/apply_vcdiff.py (Linux) apply a
+single delta without xdelta3:
+
+  .\tools\apply_vcdiff.ps1 -Source <original> -Delta patches\<file>.vcdiff -Output <new file>
+  python3 tools/apply_vcdiff.py <original> patches/<file>.vcdiff <new file>

@@ -53,7 +53,6 @@ patch::VtableShim g_live_shim;
 patch::VtableShim g_mickey_shim;
 patch::VtableShim g_oswald_shim;
 patch::VtableShim g_chain_end_shim;
-patch::VtableShim g_device_shim;
 
 using ClickRenderFn = void (EM2_THISCALL*)(void*, void*, DWORD);
 ClickRenderFn g_click_render = nullptr;
@@ -554,6 +553,9 @@ void clear_whole_surface(void* device, void* surface) {
 
 HRESULT EM2_STDCALL split_set_render_target(void* device, DWORD index,
                                             void* surface) {
+    // The hook sits in the device class's own vtable, shared by any other
+    // device of that class (an overlay's, say): leave those alone.
+    if (device != g_device) return g_set_render_target(device, index, surface);
     void* scene_target = g_scene_target;
     LONG half = g_half;
     bool in_scene = g_in_scene != 0;
@@ -578,46 +580,101 @@ HRESULT EM2_STDCALL split_set_render_target(void* device, DWORD index,
 HRESULT EM2_STDCALL split_set_viewport(void* device,
                                        const D3DViewport9* requested) {
     LONG half = g_half;
-    if (!requested || half < 1 || half > 2 || g_current_rt0 != g_backbuffer) {
+    if (device != g_device || !requested || half < 1 || half > 2 ||
+        g_current_rt0 != g_backbuffer) {
         return g_set_viewport(device, requested);
     }
     D3DViewport9 adjusted = half_of(*requested, half - 1);
     return g_set_viewport(device, &adjusted);
 }
 
-bool is_d3d9_code(void* address) {
+// Lower-case file name of the module holding `address`; "" if none (heap code,
+// e.g. an overlay's trampoline).
+const char* module_name_of(void* address, char* out, size_t capacity) {
     HMODULE module = nullptr;
     char path[MAX_PATH];
+    out[0] = '\0';
     if (!address ||
         !GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
                                 GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                             static_cast<LPCSTR>(address), &module) ||
         !GetModuleFileNameA(module, path, sizeof(path))) {
-        return false;
+        return out;
     }
-    for (char* c = path; *c; ++c) {
-        if (*c >= 'A' && *c <= 'Z') *c += 'a' - 'A';
+    const char* name = strrchr(path, '\\');
+    name = name ? name + 1 : path;
+    size_t i = 0;
+    for (; name[i] && i + 1 < capacity; ++i) {
+        char c = name[i];
+        out[i] = (c >= 'A' && c <= 'Z') ? static_cast<char>(c + ('a' - 'A')) : c;
     }
-    return strstr(path, "d3d9") != nullptr;
+    out[i] = '\0';
+    return out;
 }
 
+bool is_d3d9_code(void* address) {
+    char name[MAX_PATH];
+    return strstr(module_name_of(address, name, sizeof(name)), "d3d9") != nullptr;
+}
+
+// {D0223B96-BF7A-43fd-92BD-A43B0D82B9EB}
+const GUID kIidDevice9 = { 0xd0223b96, 0xbf7a, 0x43fd,
+                           { 0x92, 0xbd, 0xa4, 0x3b, 0x0d, 0x82, 0xb9, 0xeb } };
+constexpr int kD3DDevice9Methods = 119;   // public IDirect3DDevice9 methods
+
+using QueryInterfaceFn = HRESULT (EM2_STDCALL*)(void*, const GUID*, void**);
+using ComReleaseFn = ULONG (EM2_STDCALL*)(void*);
+
+bool supports(void* object, const GUID& iid) {
+    auto query = reinterpret_cast<QueryInterfaceFn>(mem::ptr(mem::ptr(object, 0), 0));
+    void* out = nullptr;
+    if (!query || FAILED(query(object, &iid, &out)) || !out) return false;
+    reinterpret_cast<ComReleaseFn>(mem::ptr(mem::ptr(out, 0), 2 * 4))(out);
+    return true;
+}
+
+// The device is found by asking it (QueryInterface for IDirect3DDevice9), not
+// by sampling where its methods live, which overlays can change. Only objects
+// that look like d3d9 COM objects (QueryInterface, AddRef and Release in d3d9)
+// are asked. Any method found outside d3d9 is logged once.
 void* find_device() {
     BYTE* renderer = global(kRenderer);
-    if (!renderer) return nullptr;
-    static const int kSlots[] = { 0, 3, 16, 42, 47, 48, 75, 118 };
+    if (!renderer) {
+        log_line("[split] renderer not created yet");
+        return nullptr;
+    }
+    int com_objects = 0;
     for (DWORD offset = 0; offset < 0x800; offset += 4) {
         void* candidate = mem::ptr(renderer, offset);
         void* vtable = mem::ptr(candidate, 0);
-        if (!vtable) continue;
-        bool match = true;
-        for (int slot : kSlots) {
-            if (!is_d3d9_code(mem::ptr(vtable, slot * 4))) {
-                match = false;
-                break;
+        if (!vtable || !is_d3d9_code(mem::ptr(vtable, 0)) ||
+            !is_d3d9_code(mem::ptr(vtable, 4)) ||
+            !is_d3d9_code(mem::ptr(vtable, 8))) {
+            continue;
+        }
+        ++com_objects;
+        if (!supports(candidate, kIidDevice9)) continue;
+
+        static bool reported = false;
+        if (!reported) {
+            reported = true;
+            char name[MAX_PATH];
+            log_line("[split] Direct3D device %p (renderer+0x%lx, vtable %p in %s)",
+                     candidate, static_cast<unsigned long>(offset), vtable,
+                     module_name_of(vtable, name, sizeof(name))[0] ? name : "heap");
+            for (int slot = 0; slot < kD3DDevice9Methods; ++slot) {
+                void* code = mem::ptr(vtable, slot * 4);
+                if (is_d3d9_code(code)) continue;
+                char name[MAX_PATH];
+                module_name_of(code, name, sizeof(name));
+                log_line("[split]   device slot %d -> %p (%s)", slot, code,
+                         name[0] ? name : "not in a module: hooked");
             }
         }
-        if (match) return candidate;
+        return candidate;
     }
+    log_line("[split] no IDirect3DDevice9 among %d d3d9 objects held by the renderer",
+             com_objects);
     return nullptr;
 }
 
@@ -633,36 +690,104 @@ void release_backbuffer() {
     g_scene_target_pending = nullptr;
 }
 
+// The device's two hooked methods are patched in its real vtable rather than
+// in a copy: native d3d9 calls private virtuals past the public 119 through
+// that vtable, and how many there are is not known, so any copy of a guessed
+// size leaves null entries (a crash at address 0 on the first such call).
+// Wine's vtable is exactly the public interface, which is why a copy worked
+// there.
+struct DevicePatch {
+    void* device = nullptr;
+    void** vtable = nullptr;
+    void* original_set_render_target = nullptr;
+    void* original_set_viewport = nullptr;
+};
+DevicePatch g_device_patch;
+
+bool write_vtable_slot(void** vtable, int slot, void* value) {
+    void** entry = vtable + slot;
+    DWORD old_protect = 0;
+    if (!VirtualProtect(entry, sizeof(void*), PAGE_EXECUTE_READWRITE,
+                        &old_protect)) {
+        log_line("[split] VirtualProtect on device vtable slot %d failed (%lu)",
+                 slot, GetLastError());
+        return false;
+    }
+    InterlockedExchange(reinterpret_cast<volatile LONG*>(entry),
+                        static_cast<LONG>(reinterpret_cast<DWORD_PTR>(value)));
+    VirtualProtect(entry, sizeof(void*), old_protect, &old_protect);
+    return true;
+}
+
+bool device_hooks_installed() {
+    const DevicePatch& p = g_device_patch;
+    return p.vtable && mem::ptr(p.device, 0) == p.vtable &&
+           mem::ptr(p.vtable, kD3DSetRenderTarget * 4) ==
+               reinterpret_cast<void*>(&split_set_render_target) &&
+           mem::ptr(p.vtable, kD3DSetViewport * 4) ==
+               reinterpret_cast<void*>(&split_set_viewport);
+}
+
+void remove_device_hooks() {
+    DevicePatch& p = g_device_patch;
+    if (p.vtable) {
+        // Put back only what is still ours; anyone who hooked after us chains
+        // to the originals through our hooks and keeps working either way.
+        if (mem::ptr(p.vtable, kD3DSetRenderTarget * 4) ==
+            reinterpret_cast<void*>(&split_set_render_target)) {
+            write_vtable_slot(p.vtable, kD3DSetRenderTarget,
+                              p.original_set_render_target);
+        }
+        if (mem::ptr(p.vtable, kD3DSetViewport * 4) ==
+            reinterpret_cast<void*>(&split_set_viewport)) {
+            write_vtable_slot(p.vtable, kD3DSetViewport, p.original_set_viewport);
+        }
+    }
+    p = DevicePatch();
+}
+
 bool install_device_hooks() {
     void* device = find_device();
-    if (!device || !g_device_shim.capture(device, kD3DDeviceVtableEntries)) {
+    if (!device) {
         log_line("[split] Direct3D device not found");
         return false;
     }
-    auto get_back_buffer = reinterpret_cast<GetBackBufferFn>(
-        g_device_shim.slot(kD3DGetBackBuffer));
+    void** vtable = static_cast<void**>(mem::ptr(device, 0));
+    void* slots[kD3DDevice9Methods] = {};
+    if (!vtable || !mem::read(vtable, slots, sizeof(slots))) {
+        log_line("[split] device vtable unreadable");
+        return false;
+    }
+    auto get_back_buffer = reinterpret_cast<GetBackBufferFn>(slots[kD3DGetBackBuffer]);
     void* surface = nullptr;
     if (!get_back_buffer ||
         FAILED(get_back_buffer(device, 0, 0, 0, &surface)) || !surface) {
         log_line("[split] backbuffer unavailable");
-        g_device_shim = patch::VtableShim();
         return false;
     }
     g_device = device;
     g_backbuffer = surface;
     g_current_rt0 = surface;   // a frame starts with the backbuffer bound
-    g_set_viewport = reinterpret_cast<SetViewportFn>(
-        g_device_shim.slot(kD3DSetViewport));
-    g_get_viewport = reinterpret_cast<GetViewportFn>(
-        g_device_shim.slot(kD3DGetViewport));
-    g_set_render_target = reinterpret_cast<SetRenderTargetFn>(
-        g_device_shim.slot(kD3DSetRenderTarget));
-    g_clear = reinterpret_cast<ClearFn>(g_device_shim.slot(kD3DClear));
-    g_device_shim.set(kD3DSetViewport,
-                      reinterpret_cast<void*>(&split_set_viewport));
-    g_device_shim.set(kD3DSetRenderTarget,
-                      reinterpret_cast<void*>(&split_set_render_target));
-    if (!g_device_shim.install()) {
+    g_set_viewport = reinterpret_cast<SetViewportFn>(slots[kD3DSetViewport]);
+    g_get_viewport = reinterpret_cast<GetViewportFn>(slots[kD3DGetViewport]);
+    g_set_render_target =
+        reinterpret_cast<SetRenderTargetFn>(slots[kD3DSetRenderTarget]);
+    g_clear = reinterpret_cast<ClearFn>(slots[kD3DClear]);
+    if (!g_set_viewport || !g_get_viewport || !g_set_render_target || !g_clear) {
+        log_line("[split] device vtable incomplete");
+        release_backbuffer();
+        return false;
+    }
+
+    g_device_patch.device = device;
+    g_device_patch.vtable = vtable;
+    g_device_patch.original_set_render_target = slots[kD3DSetRenderTarget];
+    g_device_patch.original_set_viewport = slots[kD3DSetViewport];
+    if (!write_vtable_slot(vtable, kD3DSetViewport,
+                           reinterpret_cast<void*>(&split_set_viewport)) ||
+        !write_vtable_slot(vtable, kD3DSetRenderTarget,
+                           reinterpret_cast<void*>(&split_set_render_target))) {
+        remove_device_hooks();
         release_backbuffer();
         return false;
     }
@@ -677,7 +802,7 @@ void remove_hooks() {
     g_mickey_shim.remove();
     g_oswald_shim.remove();
     g_chain_end_shim.remove();
-    g_device_shim.remove();
+    remove_device_hooks();
     stop_sharing_visibility();
     release_backbuffer();
     g_pass_camera[0] = g_pass_camera[1] = nullptr;
@@ -737,7 +862,7 @@ bool install_click_hooks() {
                       reinterpret_cast<void*>(&split_oswald_render));
     g_chain_end_shim.set(kClickRenderSlot,
                          reinterpret_cast<void*>(&split_chain_end_render));
-    return g_device_shim.installed() && g_live_shim.install() &&
+    return device_hooks_installed() && g_live_shim.install() &&
            g_mickey_shim.install() && g_oswald_shim.install() &&
            g_chain_end_shim.install();
 }
@@ -851,7 +976,7 @@ namespace {
 
 bool pipeline_stale() {
     return g_pipe.built &&
-           (!pipeline_objects_alive() || !g_device_shim.installed() ||
+           (!pipeline_objects_alive() || !device_hooks_installed() ||
             !g_live_shim.installed());
 }
 
