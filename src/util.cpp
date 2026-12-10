@@ -3,6 +3,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <share.h>
 
 namespace {
 FILE* g_log = nullptr;
@@ -15,7 +16,8 @@ void log_open(const char* path) {
         InitializeCriticalSection(&g_log_lock);
         g_log_lock_ready = true;
     }
-    fopen_s(&g_log, path, "a");
+    // Others may read the log while the game runs (fopen_s denies them).
+    g_log = _fsopen(path, "a", _SH_DENYWR);
 }
 
 void log_close() {

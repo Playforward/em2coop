@@ -116,13 +116,32 @@ tools/make_patches.py <stock game folder> <modded InputMappings.xml> <modded UIh
 It needs `xdelta3`, and refuses a game folder whose `DEM2.exe` is not the
 supported build.
 
+`package.sh` also writes `dist/em2coop-<version>-manual.zip` for players
+without PlayForward: the same files plus the installers below. Its scripts
+stay out of the PlayForward archive, which would extract them into the game.
+
 ## Manual install
 
-In the game directory: rename the original `binkw32.dll` to
-`binkw32_real.dll`, copy `build/binkw32.dll` in, optionally `em2coop.ini`,
-and apply the two deltas with
-`xdelta3 -d -s <original> playforward/patches/<file>.vcdiff <output>`.
-Log: `em2coop.log` next to the DLL.
+Extract `em2coop-<version>-manual.zip` to its own folder (not the game folder,
+which would overwrite the game's `binkw32.dll`) and run:
+
+| | Install / update | Remove |
+|---|---|---|
+| Windows | `install.cmd` (runs `install.ps1`) | `uninstall.cmd` |
+| Linux / Steam Deck | `./install.sh` | `./install.sh --uninstall` |
+
+Both find the game in the Steam libraries (or take its folder as an argument),
+follow `playforward-mod.json` the way PlayForward does, check every SHA-256
+before writing anything, keep the stock data files in `em2coop_originals/`
+and keep an existing `em2coop.ini`. They patch with `tools/apply_vcdiff.ps1`
+and `tools/apply_vcdiff.py`, self-contained VCDIFF decoders, so no `xdelta3`
+is needed (the Linux one needs only `python3`). From a checkout, run them
+after `./package.sh` from the extracted archive.
+
+By hand: rename the original `binkw32.dll` to `binkw32_real.dll`, copy
+`build/binkw32.dll` in, optionally `em2coop.ini`, and apply the two deltas
+with `xdelta3 -d -s <original> playforward/patches/<file>.vcdiff <output>`
+(or either decoder above). Log: `em2coop.log` next to the DLL.
 
 ## Known open items
 
